@@ -21,7 +21,12 @@ import { importChildAccounting } from "./integrations/child-import.ts";
 import { createSubagentsBridge } from "./integrations/subagents.ts";
 import { buildPolzaCatalog, POLZA_PROVIDER_ID, toPiModels, type CatalogBuildResult, type OpenRouterMode } from "./provider.ts";
 import type { ResolvedModel } from "./metadata/types.ts";
-import { PolzaStatusController, POLZA_STATUS_KEY, renderPolzaStatus, type PolzaStatusModel } from "./status.ts";
+import {
+  PolzaStatusController,
+  POLZA_STATUS_KEY,
+  renderPolzaStatus,
+  type PolzaStatusModel,
+} from "./status.ts";
 import { createPolzaApiStreams } from "./stream.ts";
 
 interface SessionStartContextLike {
@@ -37,12 +42,20 @@ export default async function piPolza(pi: ExtensionAPI): Promise<void> {
   const accounting = new PolzaCostAccumulator();
   let activeCtx: ExtensionContext | null = null;
 
-  // Persistent footer: `Polza <balance> ₽ | Spent <cost> ₽`, rendered by Pi's native status bar.
+  /**
+   * Persistent footer, rendered by Pi's native status bar: `Polza <balance> ₽ | Spent <cost> ₽ | <model>:
+   * in X ₽ / 1M · out Y ₽ / 1M`, all left-aligned on one line. Pi owns the width — if the line does not
+   * fit, it truncates the tail. See notes/model-price-footer.md.
+   */
   const status = new PolzaStatusController({
     setStatus: (model: PolzaStatusModel | undefined) => {
       try {
-        const theme = activeCtx?.ui.theme;
-        activeCtx?.ui.setStatus(POLZA_STATUS_KEY, model && theme ? renderPolzaStatus(theme, model) : undefined);
+        const ctx = activeCtx;
+        if (!model || !ctx) {
+          ctx?.ui.setStatus(POLZA_STATUS_KEY, undefined);
+          return;
+        }
+        ctx.ui.setStatus(POLZA_STATUS_KEY, renderPolzaStatus(ctx.ui.theme, model));
       } catch {
         // Status bar is best-effort; never break the runtime.
       }
@@ -52,6 +65,9 @@ export default async function piPolza(pi: ExtensionAPI): Promise<void> {
       const summary = accounting.summary();
       return { requests: summary.requests, costRub: summary.actualCostRub, unpricedRequests: summary.unpricedRequests };
     },
+    getActiveModelId: () => (activeCtx?.model?.provider === POLZA_PROVIDER_ID ? activeCtx.model.id : null),
+    // Same source as `/polza-model-info`: the registry record, no request, no copy.
+    getModelPricing: (modelId) => registry.find((entry) => entry.id === modelId)?.pricing.polzaRUB ?? null,
   });
 
   /** Ask Pi for the resolved Polza credential so non-stream HTTP paths share it. */
@@ -67,6 +83,8 @@ export default async function piPolza(pi: ExtensionAPI): Promise<void> {
   const syncStatusForContext = (ctx: ExtensionContext): void => {
     activeCtx = ctx;
     if (ctx.mode === "tui" && ctx.model?.provider === POLZA_PROVIDER_ID) {
+      // Paint immediately (the price comes from the registry), then install the credential and refresh.
+      status.modelChanged(ctx.signal);
       void (async () => {
         await installCredentialFromRegistry(ctx);
         status.activate(ctx.signal);
@@ -144,6 +162,8 @@ export default async function piPolza(pi: ExtensionAPI): Promise<void> {
       const build = await buildPolzaCatalog({ openRouter: mode, signal, apiKey });
       lastBuild = build;
       registry = build.resolved;
+      // Fresh catalog = fresh prices for every model: re-seed the footer without an extra request.
+      status.catalogUpdated();
       if (build.models.length === 0) throw new Error("Polza catalog contains no Pi-compatible models.");
       return toPiModels(build.models);
     } catch (error) {

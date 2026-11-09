@@ -105,8 +105,15 @@ function booleanRole(value: boolean | null): ValueRole {
   return value ? "success" : "dim";
 }
 
-function rubPerMillion(value: number | null): string {
-  return value === null ? "unknown" : `${value} ₽ / 1M`;
+/**
+ * `11.7434 ₽ / 1M`. Shared with the footer (status.ts): one formatter, one unit, one place to change.
+ *
+ * The panel prints the published value as-is; the footer passes `fractionDigits` to keep the status
+ * line short (`9.28 ₽ / 1M`).
+ */
+export function rubPerMillion(value: number | null, fractionDigits?: number): string {
+  if (value === null) return "unknown";
+  return fractionDigits === undefined ? `${value} ₽ / 1M` : `${value.toFixed(fractionDigits)} ₽ / 1M`;
 }
 
 function rubOrUnknown(value: number | null): string {
