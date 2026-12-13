@@ -3,9 +3,16 @@
  *
  * Rules (ТЗ v2 §5, §10, §11, §14):
  *  - Only eligible models are projected.
- *  - An UNKNOWN output limit is bounded by the context window instead of hiding the model: no answer
- *    can be longer than the context, so this is a physical ceiling, not a fabricated placeholder.
- *    Pi additionally clamps each request to the free room left by the prompt.
+ *  - The UNKNOWN output limit fallback is bounded, never a fabricated placeholder: the wire
+ *    `maxTokens` is `Math.min(contextWindow, UNKNOWN_MAX_COMPLETION_TOKENS_CAP)`, so an unpublished
+ *    limit can never request an absurd completion. Pi additionally clamps each request to the free
+ *    room left by the prompt.
+ *  - When Polza and OpenRouter disagree on the output limit, the WIRE value is the conservative
+ *    minimum of the two. This is a transport safety choice only: `ResolvedModel.limits` keeps its
+ *    honest provenance (Polza wins) and the conflict stays recorded — the mapper never rewrites
+ *    metadata truth, it only picks a safe request knob.
+ *  - An explicit verified override (`source === "override"`) is sent verbatim: it exists precisely
+ *    because both catalogs were proven wrong for that model.
  *  - Unknown input modalities on a chat-completions model are offered as `text`: unknown is not a
  *    confirmed negative, and text is the only input Pi can send for a model whose modalities are
  *    not published.
@@ -24,6 +31,12 @@ import { resolveThinkingLevelMap } from "./metadata/thinking-levels.ts";
 import type { ResolvedModel } from "./metadata/types.ts";
 
 export type PiInputModality = "text" | "image";
+
+/**
+ * Wire fallback for an UNKNOWN output limit. Purely a transport guard against absurd
+ * `max_completion_tokens` values; it never claims the model accepts this much.
+ */
+export const UNKNOWN_MAX_COMPLETION_TOKENS_CAP = 131072;
 
 /**
  * Explanation of the zero-cost choice, kept next to the code so it is never mistaken for "free".
@@ -52,9 +65,12 @@ export function toProviderModelConfig(model: ResolvedModel): ProviderModelConfig
   const contextWindow = model.limits.contextWindow.value;
   if (contextWindow === null) return null;
 
-  // Unknown output limit -> the context window is the ceiling (see the header rules).
-  const reportedMax = model.limits.maxCompletionTokens.value;
-  const maxTokens = reportedMax === null ? contextWindow : reportedMax;
+  // Wire maxTokens (provenance in `model.limits` stays untouched):
+  //  a) a verified override is sent verbatim;
+  //  b) conflicting positive catalog values send the conservative minimum;
+  //  c) a known single-source value is sent as reported;
+  //  d) unknown -> bounded fallback (see UNKNOWN_MAX_COMPLETION_TOKENS_CAP).
+  const maxTokens = resolveWireMaxTokens(model, contextWindow);
   // Unknown modalities -> text only; a known non-text input was already rejected by eligibility.
   const input = mapInputModalitiesToPi(model.modalities.input.value) ?? ["text"];
 
@@ -77,6 +93,34 @@ export function toProviderModelConfig(model: ResolvedModel): ProviderModelConfig
     maxTokens,
     ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
   };
+}
+
+/**
+ * Compute the wire `maxTokens` for one resolved model. See `toProviderModelConfig` rules.
+ * Reads (never writes) the recorded Polza/OpenRouter conflict to stay conservative on the wire.
+ */
+export function resolveWireMaxTokens(model: ResolvedModel, contextWindow: number): number {
+  const reported = model.limits.maxCompletionTokens;
+  // a) explicit verified override -> verbatim.
+  if (reported.source === "override" && reported.value !== null) return reported.value;
+
+  // b) both catalogs positive and different -> conservative minimum.
+  const conflict = model.conflicts.find((entry) => entry.field === "maxCompletionTokens");
+  const polzaValue = conflict?.polza;
+  const openRouterValue = conflict?.openrouter;
+  if (
+    typeof polzaValue === "number" && polzaValue > 0 &&
+    typeof openRouterValue === "number" && openRouterValue > 0 &&
+    polzaValue !== openRouterValue
+  ) {
+    return Math.min(polzaValue, openRouterValue);
+  }
+
+  // c) known value from whichever source provided one.
+  if (reported.value !== null) return reported.value;
+
+  // d) unknown -> bounded fallback, never the full (possibly 1M+) context window.
+  return Math.min(contextWindow, UNKNOWN_MAX_COMPLETION_TOKENS_CAP);
 }
 
 export function toProviderModelConfigs(models: ResolvedModel[]): ProviderModelConfig[] {

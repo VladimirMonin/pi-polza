@@ -1,6 +1,15 @@
 /** Native observer + independent completion accounting; no HTTP tap or event consumer. */
 import type { AssistantMessageEventStream, Model, ProviderStreams, StreamOptions } from "@earendil-works/pi-ai/compat";
 import { recordFromUsage, type PolzaUsageRecord } from "./accounting.ts";
+import {
+  buildBadRequestDiagnostic,
+  clampMaxTokensInBody,
+  extractMaxTokensCeiling,
+  extractRequestKnobs,
+  extractTraceId,
+  sentMaxTokens,
+} from "./http-400.ts";
+import { redactText } from "./http.ts";
 import type { RawUsageLike } from "./usage.ts";
 
 export type PolzaUsageSink = (record: PolzaUsageRecord) => void;
@@ -21,17 +30,81 @@ function debugReasoningPayload(body: unknown): void {
   }
 }
 
+function safeReadResponseText(response: Response): Promise<string> {
+  try {
+    return response.clone().text().catch(() => "");
+  } catch {
+    return Promise.resolve("");
+  }
+}
+
 /** Delegate both native entry points, preserving the original stream, result and fetch response. */
 export function createPolzaAccountingStreams(api: ProviderStreams, onRecord: PolzaUsageSink): ProviderStreams {
+  /**
+   * Upstream max-token ceilings learned from EXPLICIT 400 bodies, per `model.id`, for this session.
+   * In-memory only — NEVER persisted anywhere (no hidden disk state), dies with the process.
+   */
+  const sessionMaxTokenCeilings = new Map<string, number>();
+
   const start = (method: "stream" | "streamSimple", model: Model<any>, context: Parameters<ProviderStreams["stream"]>[1], options?: StreamOptions): AssistantMessageEventStream => {
     let lastUsage: RawUsageLike = {};
+    /** Compact secret-free diagnostic of a final 400, appended to this request's record. */
+    let badRequestDiagnostic: string | null = null;
     const caller = options?.onProviderStreamEvent;
     const baseFetch = options?.fetch ?? globalThis.fetch;
     const stream = api[method](model, context, {
       ...options,
       fetch: async (input, init) => {
         debugReasoningPayload(init?.body);
-        return baseFetch(input, init);
+        const originalBody = typeof init?.body === "string" ? init.body : undefined;
+        let sentBody = originalBody;
+        let sentInit = init;
+
+        // A ceiling already learned this session is applied BEFORE sending (in-memory only).
+        // The request object passes through untouched when there is nothing to clamp.
+        const knownCeiling = sessionMaxTokenCeilings.get(model.id);
+        if (knownCeiling !== undefined && originalBody !== undefined) {
+          const clamped = clampMaxTokensInBody(originalBody, knownCeiling);
+          if (clamped !== null) {
+            sentBody = clamped;
+            sentInit = { ...init, body: clamped };
+          }
+        }
+
+        let response = await baseFetch(input, sentInit);
+        // Success: zero overhead, the response (and its body) is never cloned or inspected.
+        if (response.status !== 400) return response;
+
+        let errorText = await safeReadResponseText(response);
+        // Retry ONLY on an explicit upstream ceiling that passes the trust guard. A bare 400 is
+        // never "repaired": no retry, and reasoning_effort / tools stay exactly as sent.
+        const sent = sentMaxTokens(sentBody);
+        const ceiling = sent === null ? null : extractMaxTokensCeiling(errorText, sent);
+        if (ceiling !== null && sentBody !== undefined) {
+          const retryBody = clampMaxTokensInBody(sentBody, ceiling);
+          if (retryBody !== null) {
+            const fieldName = extractRequestKnobs(sentBody).maxTokensField ?? "max_completion_tokens";
+            sessionMaxTokenCeilings.set(model.id, ceiling);
+            process.stderr.write(
+              `[polza] ${model.id}: clamped ${fieldName} ${sent} -> ${ceiling} for this session (upstream ceiling); add verified override in overrides/models.ts\n`,
+            );
+            response = await baseFetch(input, { ...init, body: retryBody });
+            sentBody = retryBody;
+            if (response.status !== 400) return response;
+            errorText = await safeReadResponseText(response);
+          }
+        }
+
+        // Final 400 (not recovered): safe knobs + trace_id only — never prompts, headers or keys.
+        const diagnostic = redactText(
+          buildBadRequestDiagnostic({
+            knobs: extractRequestKnobs(sentBody),
+            traceId: extractTraceId(errorText),
+          }),
+        );
+        badRequestDiagnostic = diagnostic;
+        process.stderr.write(`[polza-400] ${diagnostic}\n`);
+        return response;
       },
       onProviderStreamEvent: (data, eventModel) => {
         try {
@@ -59,6 +132,9 @@ export function createPolzaAccountingStreams(api: ProviderStreams, onRecord: Pol
             ? `request did not complete successfully (${stopReason})`
             : "request did not complete successfully";
           value.anomalies = [...(value.anomalies ?? []), reason];
+        }
+        if (badRequestDiagnostic) {
+          value.anomalies = [...(value.anomalies ?? []), badRequestDiagnostic];
         }
         // A sink may throw (or return a rejected promise despite its void contract).
         void Promise.resolve(onRecord(value)).catch(() => {});

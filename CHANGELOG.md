@@ -10,6 +10,50 @@
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-13
+
+### Добавлено
+
+- Расширен реестр проверенных точечных правок (`overrides/models.ts` + `metadata/resolver.ts`):
+  поддержано поле `supportedThinkingEfforts` (нормализуется через `normalizeSupportedEfforts`,
+  валидируется в `validateOverrides`).
+- Добавлены две подтверждённые живыми пробами правки для `minimax/minimax-m4`:
+  `maxCompletionTokens: 262144` (оба каталога заявляли `524288`, upstream отвергал `> 262144` с HTTP 400)
+  и `supportedThinkingEfforts: ["low", "high", "xhigh", "max"]` (скрывает отвергаемые `medium` и `minimal`,
+  сохраняя `off: null` до прямого `offVerified`).
+- Добавлена защита на уровне `fetch` в `stream-accounting.ts` (чистый помощник `http-400.ts`):
+  - при HTTP `400` с явным числовым потолком вывода от upstream (`max tokens > N`, строгое правило
+    `1024 <= N < sent`) выполняется не более **одного** повтора с `N`, а потолок кешируется **только в памяти**
+    текущего процесса (без скрытых файлов на диске) с предупреждением в `stderr`;
+  - на «голом» `400` без явного числа повтор не выполняется, `reasoning_effort` и `tools` не изменяются;
+  - на любом неудавшемся `400` в `anomalies` записи и одной строкой в `stderr` (`[polza-400]`) фиксируются
+    только безопасные технические параметры запроса (`model`, `max_completion_tokens`/`max_tokens`,
+    `reasoning_effort`, `toolsCount`, `stream`, `trace_id`) — без промптов, заголовков и ключей.
+- Добавлен ручной диагностический скрипт `npm run probe:limits -- <model-id>` (`scripts/probe-limits.ts`)
+  для проверки реального потолка `max_tokens` и матрицы `reasoning_effort` одной модели с выводом
+  готовых сниппетов для `overrides/models.ts` и `models.json`.
+
+### Исправлено
+
+- Консервативный расчёт `maxTokens` на проводе в `mapper.ts` (`resolveWireMaxTokens`):
+  - явный проверенный `override` отправляется без изменений;
+  - при конфликте между Polza и OpenRouter по `maxCompletionTokens` на провод уходит минимум
+    `Math.min(polza, openrouter)` (сохраняя честный provenance и запись конфликта в `ResolvedModel`);
+  - при неизвестном (`null`) пределе вывода вместо полного `contextWindow` (до `1 000 000`) используется
+    безопасный потолок `Math.min(contextWindow, 131072)` (`UNKNOWN_MAX_COMPLETION_TOKENS_CAP`).
+
+### Проверки
+
+- `npm test`: **193 PASS / 0 FAIL / 47 SKIP** (включая `tests/startup-native.test.ts` 8/8 PASS и новые
+  офлайн-тесты в `mapper.test.ts`, `overrides.test.ts`, `metadata.test.ts`, `thinking-levels.test.ts`,
+  `stream-accounting.test.ts`; 47 пропусков в `tests/stream-native.test.ts` предсуществующие и требуют
+  бандл Pi 1.0.2).
+- `node scripts/probe-limits.ts --help`: exit 0 (без сетевых запросов).
+- `npm pack --dry-run --ignore-scripts`: 46 файлов (включая `http-400.ts`, без `tests/`, `scripts/`,
+  `package-lock.json` и личных файлов).
+- Живые пробы MiniMax M4 (`262145 -> 400`, `262144 -> 200`, матрица effort) переиспользованы из
+  диагностической сессии 2026-12-13; новые платные вызовы при сборке v0.3.2 не выполнялись.
+
 ## [0.3.1] - 2026-10-30
 
 ### Исправлено

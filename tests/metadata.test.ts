@@ -209,3 +209,65 @@ test("Integration: aiesa-mini stays ineligible without invented limits", () => {
   assert.equal(aiesa.limits.maxCompletionTokens.value, null);
   assert.equal(aiesa.piEligibility.eligible, false);
 });
+
+test("supportedThinkingEfforts override replaces the published list, normalized", () => {
+  const polza = polzaModel({
+    id: "minimax/minimax-m4",
+    contextLength: 1048576,
+    maxCompletionTokens: 524288,
+    supportedParameters: ["reasoning", "reasoning_effort"],
+    supportedEfforts: ["none", "low", "medium", "high"], // catalogs disagree with upstream
+  });
+  const resolved = resolveModel(polza, null, {
+    overrides: { supportedThinkingEfforts: ["low", "HIGH", "xhigh", "max", "bogus"] },
+  });
+  // Override wins over Polza and is normalized (lowercased, unknown entries dropped).
+  assert.deepEqual(resolved.supportedThinkingEfforts, ["low", "high", "xhigh", "max"]);
+  // maxCompletionTokens stays honest without an override for it.
+  assert.equal(resolved.limits.maxCompletionTokens.value, 524288);
+  assert.equal(resolved.limits.maxCompletionTokens.source, "polza");
+});
+
+test("an unreadable supportedThinkingEfforts override is unknown, not an invented allow-list", () => {
+  const polza = polzaModel({
+    id: "vendor/efforts",
+    contextLength: 1000,
+    maxCompletionTokens: 100,
+    supportedEfforts: ["none", "low", "medium", "high"],
+  });
+  const resolved = resolveModel(polza, null, { overrides: { supportedThinkingEfforts: ["bogus"] } });
+  assert.deepEqual(resolved.supportedThinkingEfforts, ["none", "low", "medium", "high"], "falls back to the Polza list");
+
+  const withoutPolzaList = resolveModel(
+    polzaModel({ id: "vendor/efforts-2", contextLength: 1000, maxCompletionTokens: 100 }),
+    null,
+    { overrides: { supportedThinkingEfforts: ["bogus"] } },
+  );
+  assert.equal(withoutPolzaList.supportedThinkingEfforts, null, "unknown, never guessed");
+});
+
+test("the minimax-m4 override list hides medium/minimal/off in the thinkingLevelMap", () => {
+  const polza = polzaModel({
+    id: "minimax/minimax-m4",
+    contextLength: 1048576,
+    maxCompletionTokens: 524288,
+    supportedParameters: ["reasoning", "reasoning_effort"],
+    supportedEfforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+  });
+  const resolved = resolveModel(polza, null, {
+    overrides: {
+      maxCompletionTokens: 262144,
+      supportedThinkingEfforts: ["low", "high", "xhigh", "max"],
+    },
+  });
+  const config = toProviderModelConfig(resolved);
+  assert.ok(config);
+  assert.equal(config.maxTokens, 262144, "override is sent verbatim");
+  assert.equal(config.thinkingLevelMap?.low, "low");
+  assert.equal(config.thinkingLevelMap?.high, "high");
+  assert.equal(config.thinkingLevelMap?.xhigh, "xhigh");
+  assert.equal(config.thinkingLevelMap?.max, "max");
+  assert.equal(config.thinkingLevelMap?.medium, null, "upstream-rejected level stays hidden");
+  assert.equal(config.thinkingLevelMap?.minimal, null, "upstream-rejected level stays hidden");
+  assert.equal(config.thinkingLevelMap?.off, null, "off stays null until offVerified");
+});

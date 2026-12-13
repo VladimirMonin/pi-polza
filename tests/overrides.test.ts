@@ -22,9 +22,44 @@ const GOOD: ModelOverride = {
   verifiedAt: "2026-09-21",
 };
 
-test("the shipped override list is empty and valid", () => {
-  assert.equal(MODEL_OVERRIDES.length, 0);
+test("the shipped override list holds exactly the two verified minimax-m4 entries and is valid", () => {
   assert.deepEqual(validateOverrides(MODEL_OVERRIDES), []);
+  assert.equal(MODEL_OVERRIDES.length, 2);
+  assert.ok(MODEL_OVERRIDES.every((entry) => entry.modelId === "minimax/minimax-m4"));
+
+  const maxTokens = MODEL_OVERRIDES.find((entry) => entry.field === "maxCompletionTokens");
+  assert.ok(maxTokens);
+  assert.equal(maxTokens.value, 262144);
+  assert.equal(maxTokens.verifiedAt, "2026-12-13");
+  assert.match(maxTokens.reason, /rejects max_completion_tokens > 262144 with HTTP 400/);
+  assert.match(maxTokens.source, /262145 -> 400, 262144 -> 200/);
+
+  const efforts = MODEL_OVERRIDES.find((entry) => entry.field === "supportedThinkingEfforts");
+  assert.ok(efforts);
+  assert.deepEqual(efforts.value, ["low", "high", "xhigh", "max"]);
+  assert.equal(efforts.verifiedAt, "2026-12-13");
+  assert.match(efforts.reason, /rejects reasoning_effort=medium and minimal with HTTP 400/);
+  assert.match(efforts.reason, /off stays null until offVerified/);
+});
+
+test("supportedThinkingEfforts overrides are grouped like every other field", () => {
+  const map = buildOverrideMap(MODEL_OVERRIDES);
+  const minimax = map.get("minimax/minimax-m4");
+  assert.ok(minimax);
+  assert.equal(minimax.maxCompletionTokens, 262144);
+  assert.deepEqual(minimax.supportedThinkingEfforts, ["low", "high", "xhigh", "max"]);
+});
+
+test("validation rejects invalid supportedThinkingEfforts entries", () => {
+  const bad: ModelOverride[] = [
+    { ...GOOD, modelId: "vendor/efforts", field: "supportedThinkingEfforts", value: 123 as unknown as string[] },
+    { ...GOOD, modelId: "vendor/efforts", field: "supportedThinkingEfforts", value: "low" as unknown as string[] },
+    { ...GOOD, modelId: "vendor/efforts", field: "supportedThinkingEfforts", value: [] },
+    { ...GOOD, modelId: "vendor/efforts", field: "supportedThinkingEfforts", value: ["bogus"] },
+  ];
+  const errors = validateOverrides(bad);
+  assert.equal(errors.length, 4);
+  assert.ok(errors.every((e) => /supportedThinkingEfforts must be a non-empty array/.test(e)));
 });
 
 test("validation rejects entries missing provenance", () => {

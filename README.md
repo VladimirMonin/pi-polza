@@ -26,7 +26,7 @@ Polza предоставляет OpenAI-совместимый endpoint, но о
 - Динамический каталог моделей Polza (загружается на старте, обновляется на месте)
 - Нативная авторизация Pi через `/login` — конфигурационные файлы не нужны
 - Сотни совместимых LLM у одного провайдера
-- Лимиты контекстного окна и максимальной длины вывода
+- Лимиты контекстного окна и консервативный расчёт длины вывода (с проверкой конфликтов Polza/OpenRouter, реестром проверенных overrides и безопасным клампом при явном HTTP 400)
 - Метаданные зрения / инструментов / reasoning с честным `unknown`
 - Обогащение метаданных из OpenRouter (лимиты, модальности, возможности)
 - Учёт фактического `usage.cost_rub` — числа самой Polza, а не оценки
@@ -68,7 +68,7 @@ pi install https://github.com/VladimirMonin/pi-polza
 Для fixed-source установки подставьте **уже опубликованный** tag или commit:
 
 ```bash
-pi install "https://github.com/VladimirMonin/pi-polza@v0.3.1"
+pi install "https://github.com/VladimirMonin/pi-polza@v0.3.2"
 ```
 
 Проверить установку:
@@ -297,7 +297,7 @@ foreground-подагентов и завершённых background-подаг�
 Для плавающего Git-источника Pi использует `pi update <source>` (проверьте `pi update --help` своей версии). Tag/commit-pinned установка переходит на явно выбранный **опубликованный ref**:
 
 ```bash
-pi install "https://github.com/VladimirMonin/pi-polza@v0.3.1"
+pi install "https://github.com/VladimirMonin/pi-polza@v0.3.2"
 ```
 
 Local `pi install "<REPO_ROOT>"` читает рабочее дерево, не доказывает GitHub-доставку. Не подключайте local и Git копии одновременно. В принятой сборке provider обновляет её installer по manifest, не unpinned bulk update. [Различия источников](instructions/manual-testing.md).

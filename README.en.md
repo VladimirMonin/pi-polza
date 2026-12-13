@@ -25,7 +25,7 @@ models exist, what their limits are, or what a request actually cost. This plugi
 - Dynamic Polza model catalog (loaded at startup, refreshable in place)
 - Native Pi `/login` authentication — no config files required
 - Hundreds of compatible LLMs from a single provider
-- Context-window and max-output limits
+- Context-window and conservative output-limit mapping (Polza/OpenRouter conflict minimum, verified overrides, and bounded in-memory clamp on explicit HTTP 400 ceilings)
 - Vision / tools / reasoning metadata, with honest `unknown`
 - OpenRouter metadata enrichment (limits, modalities, capabilities)
 - Actual `usage.cost_rub` accounting — Polza's own number, not an estimate
@@ -67,7 +67,7 @@ pi install https://github.com/VladimirMonin/pi-polza
 For a fixed source, substitute an **already published** tag or commit:
 
 ```bash
-pi install "https://github.com/VladimirMonin/pi-polza@v0.3.1"
+pi install "https://github.com/VladimirMonin/pi-polza@v0.3.2"
 ```
 
 Verify it is installed:
@@ -293,7 +293,7 @@ treated strictly as enrichment:
 For a floating Git source, Pi uses `pi update <source>` (check `pi update --help` for your version). Tag/commit-pinned installs move to an explicitly selected **published ref**:
 
 ```bash
-pi install "https://github.com/VladimirMonin/pi-polza@v0.3.1"
+pi install "https://github.com/VladimirMonin/pi-polza@v0.3.2"
 ```
 
 A local `pi install "<REPO_ROOT>"` reads the working tree; it does not prove GitHub delivery. Do not load local and Git copies together. In an accepted build, its installer updates the provider from the manifest, not an unpinned bulk update. [Source differences (Russian)](instructions/manual-testing.md).

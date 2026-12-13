@@ -7,6 +7,7 @@ import {
   normalizeSupportedEfforts,
   resolveThinkingLevelMap,
 } from "../.pi/extensions/pi-polza/metadata/thinking-levels.ts";
+import { MODEL_OVERRIDES, overridesFor } from "../.pi/extensions/pi-polza/overrides/models.ts";
 
 test("normalizeSupportedEfforts lowercases, trims, dedupes and drops unknown/empty", () => {
   assert.deepEqual(normalizeSupportedEfforts(["LOW", "low", "", "bogus", " xhigh "]), ["low", "xhigh"]);
@@ -86,4 +87,23 @@ test("a non-reasoning model never gets a map, even with a published list", () =>
     }),
     undefined,
   );
+});
+
+test("the verified minimax-m4 effort override maps only proven levels", () => {
+  const entry = overridesFor("minimax/minimax-m4", MODEL_OVERRIDES).find(
+    (e) => e.field === "supportedThinkingEfforts",
+  );
+  assert.ok(entry, "the shipped override is the evidence source for this map");
+  const efforts = normalizeSupportedEfforts(entry.value);
+  assert.deepEqual(efforts, ["low", "high", "xhigh", "max"]);
+
+  const map = resolveThinkingLevelMap({ reasoning: true, controlDeclared: true, supportedEfforts: efforts });
+  assert.ok(map);
+  assert.equal(map.low, "low");
+  assert.equal(map.high, "high");
+  assert.equal(map.xhigh, "xhigh");
+  assert.equal(map.max, "max");
+  assert.equal(map.medium, null, "upstream rejects medium -> hidden, not guessed");
+  assert.equal(map.minimal, null, "upstream rejects minimal -> hidden, not guessed");
+  assert.equal(map.off, null, "off stays null until offVerified");
 });

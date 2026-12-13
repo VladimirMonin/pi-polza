@@ -7,6 +7,7 @@
  * wins and the conflict is recorded — even if an override is what is ultimately returned.
  */
 import { normalizePolzaModel, type NormalizedPolzaModel } from "./polza.ts";
+import { normalizeSupportedEfforts } from "./thinking-levels.ts";
 import { normalizeOpenRouterModel, type OpenRouterModel } from "./openrouter.ts";
 import { fromOverride, fromPolza, fromOpenRouter, unknown, type Provenanced } from "./provenance.ts";
 import { resolveWithConflict, type MetadataConflict } from "./conflicts.ts";
@@ -23,6 +24,8 @@ export interface ResolveOverrides {
   supportsToolChoice?: boolean | null;
   supportsReasoning?: boolean | null;
   supportsReasoningEffort?: boolean | null;
+  /** Verified reasoning-effort allow-list; normalized via `normalizeSupportedEfforts`. */
+  supportedThinkingEfforts?: string[] | null;
 }
 
 export interface ResolveOptions {
@@ -142,7 +145,9 @@ export function resolveModel(
     limits,
     modalities,
     capabilities,
-    supportedThinkingEfforts: polza.supportedEfforts,
+    // Override -> Polza published list -> unknown. The override is normalized like catalog data;
+    // an unreadable override is unknown, never an invented allow-list.
+    supportedThinkingEfforts: normalizeSupportedEfforts(overrides.supportedThinkingEfforts) ?? polza.supportedEfforts,
     declaredToolSupport: capabilities.tools.value === true,
     verifiedToolSupport:
       options.verifiedToolSupportById?.[polza.id] ?? options.verifiedToolSupport ?? "unknown",

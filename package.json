@@ -1,6 +1,6 @@
 {
   "name": "pi-polza",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": false,
   "type": "module",
   "description": "Polza AI as a native dynamic model provider for Pi Agent: auto-loaded catalog, capabilities, OpenRouter enrichment and actual RUB billing.",
@@ -62,6 +62,7 @@
     "probe:persistence": "node scripts/verify-persistence.ts",
     "probe:startup": "node scripts/probe-startup.ts",
     "probe:reasoning": "node scripts/probe-reasoning.ts",
+    "probe:limits": "node scripts/probe-limits.ts",
     "probe:conflicts": "node scripts/probe-conflicts.ts",
     "probe:orphans": "node scripts/probe-orphans.ts",
     "test:live": "node --test \"tests-live/**/*.test.ts\"",

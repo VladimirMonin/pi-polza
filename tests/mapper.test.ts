@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PI_COST_POLICY, extractInternalCapabilities, mapInputModalitiesToPi, toProviderModelConfig, toProviderModelConfigs } from "../.pi/extensions/pi-polza/mapper.ts";
+import { PI_COST_POLICY, UNKNOWN_MAX_COMPLETION_TOKENS_CAP, extractInternalCapabilities, mapInputModalitiesToPi, toProviderModelConfig, toProviderModelConfigs } from "../.pi/extensions/pi-polza/mapper.ts";
 import { resolveModel } from "../.pi/extensions/pi-polza/metadata/resolver.ts";
 import { openRouterModel, polzaModel } from "./fixtures.ts";
 
@@ -56,12 +56,57 @@ test("ineligible model maps to null", () => {
   assert.equal(toProviderModelConfig(resolved), null);
 });
 
-test("model without max output is offered, bounded by its context window", () => {
+test("model without max output is offered, bounded by min(contextWindow, cap)", () => {
   const resolved = resolveModel(polzaModel({ id: "sber/gigachat", contextLength: 32000, maxCompletionTokens: null }), null);
   assert.equal(resolved.limits.maxCompletionTokens.value, null, "metadata stays unknown");
   const config = toProviderModelConfig(resolved);
-  assert.equal(config?.maxTokens, 32000, "unknown output limit is bounded by the context window");
+  assert.equal(config?.maxTokens, Math.min(32000, UNKNOWN_MAX_COMPLETION_TOKENS_CAP), "unknown output limit is capped, not the full window");
   assert.deepEqual(config?.input, ["text"]);
+});
+
+test("unknown output limit is capped at min(contextWindow, 131072), never the full huge window", () => {
+  assert.equal(UNKNOWN_MAX_COMPLETION_TOKENS_CAP, 131072);
+  const resolved = resolveModel(
+    polzaModel({ id: "vendor/huge-window", contextLength: 1048576, maxCompletionTokens: null }),
+    openRouterModel({ id: "vendor/huge-window", contextLength: 1048576, maxCompletionTokens: null }),
+  );
+  assert.equal(resolved.limits.maxCompletionTokens.value, null, "metadata stays unknown");
+  assert.equal(toProviderModelConfig(resolved)?.maxTokens, 131072);
+});
+
+test("wire maxTokens: a verified override is sent verbatim (no conservative min)", () => {
+  const resolved = resolveModel(
+    polzaModel({ id: "minimax/minimax-m4", contextLength: 1048576, maxCompletionTokens: 524288 }),
+    openRouterModel({ id: "minimax/minimax-m4", contextLength: 1048576, maxCompletionTokens: 524288 }),
+    { overrides: { maxCompletionTokens: 262144 } },
+  );
+  assert.equal(resolved.limits.maxCompletionTokens.value, 262144);
+  assert.equal(resolved.limits.maxCompletionTokens.source, "override");
+  assert.equal(toProviderModelConfig(resolved)?.maxTokens, 262144);
+});
+
+test("wire maxTokens: conflict with Polza larger picks conservative min(polza, openRouter)", () => {
+  const resolved = resolveModel(
+    polzaModel({ id: "vendor/conflict-a", contextLength: 1048576, maxCompletionTokens: 524288 }),
+    openRouterModel({ id: "vendor/conflict-a", contextLength: 1048576, maxCompletionTokens: 65535 }),
+  );
+  // Provenance and conflict recording stay honest and unchanged.
+  assert.equal(resolved.limits.maxCompletionTokens.value, 524288);
+  assert.equal(resolved.limits.maxCompletionTokens.source, "polza");
+  assert.ok(resolved.conflicts.some((c) => c.field === "maxCompletionTokens"));
+  // The wire value is the conservative minimum.
+  assert.equal(toProviderModelConfig(resolved)?.maxTokens, 65535);
+});
+
+test("wire maxTokens: conflict with OpenRouter larger picks conservative min(polza, openRouter)", () => {
+  const resolved = resolveModel(
+    polzaModel({ id: "vendor/conflict-b", contextLength: 1048576, maxCompletionTokens: 4096 }),
+    openRouterModel({ id: "vendor/conflict-b", contextLength: 1048576, maxCompletionTokens: 8192 }),
+  );
+  assert.equal(resolved.limits.maxCompletionTokens.value, 4096);
+  assert.equal(resolved.limits.maxCompletionTokens.source, "polza");
+  assert.ok(resolved.conflicts.some((c) => c.field === "maxCompletionTokens" && c.polza === 4096 && c.openrouter === 8192));
+  assert.equal(toProviderModelConfig(resolved)?.maxTokens, 4096);
 });
 
 test("mapInputModalitiesToPi returns null when nothing is mappable", () => {
